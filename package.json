@@ -1,8 +1,8 @@
 {
   "name": "bulletin-board-api",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Bulletin board API documentation",
+  "main": "app.js",
   "scripts": {
     "start": "tsx app.ts",
     "dev": "tsx --watch app.ts",

@@ -1,177 +1,232 @@
-# REST API Дошки оголошень
+# Bulletin Board API
 
-REST API для дошки оголошень з JWT-автентифікацією, авторизацією та контролем доступу. Реалізовано в рамках курсового завдання магістратури.
+**English** | [Українська](README.uk.md)
 
-## Загальний опис
+A REST API for a bulletin board built with Express 5, Prisma 7 and PostgreSQL. Anonymous visitors can browse announcements, registered users can post their own, and only the author can edit or delete an announcement.
 
-Чистий JSON API без рендерингу HTML. Бекенд обслуговує клієнтів (React-застосунки, мобільні додатки тощо) через HTTP-запити.
+## Features
 
-Користувачі можуть публікувати, редагувати та видаляти власні оголошення. Анонімні відвідувачі бачать список оголошень і можуть переглядати деталі. Для створення оголошення потрібна реєстрація. Редагувати та видаляти можна лише власні оголошення.
+- Registration and login with JWT: the access token lives 15 minutes, the refresh token lives 7 days.
+- Refresh token rotation: every refresh deletes the old token and issues a new pair. Refresh tokens are stored in the database.
+- One active session per user: a new login revokes the previous refresh token.
+- Passwords are stored only as bcrypt hashes and are never returned in responses.
+- Announcement list with case-insensitive title search, sorting and pagination (10 items per page).
+- Ownership check: other users' announcements cannot be updated or deleted (`403 Access denied`).
+- Validation of request body, path parameters and query parameters with Zod, with detailed error messages.
+- OpenAPI 3.0 documentation in Swagger UI, generated from the same Zod schemas used for validation.
 
-Автентифікація — JWT з refresh токенами. Access token: 15 хвилин, refresh token: 7 днів. Token rotation для refresh токенів.
+## Tech stack
 
-## Технологічний стек
+| Technology                         | Purpose                           |
+| ---------------------------------- | --------------------------------- |
+| Node.js, TypeScript, tsx           | runtime and language              |
+| Express 5                          | HTTP server and routing           |
+| PostgreSQL 16 (Docker)             | database                          |
+| Prisma 7 + `@prisma/adapter-pg`    | ORM and migrations                |
+| Zod 4                              | input validation                  |
+| jsonwebtoken, bcrypt               | authentication, password hashing  |
+| zod-to-openapi, swagger-ui-express | API documentation                 |
 
-| Технологія                     | Опис                            |
-| ------------------------------ | ------------------------------- |
-| Node.js                        | Середовище виконання            |
-| Express 5                      | Веб-фреймворк                   |
-| Prisma 7                       | ORM для бази даних (PostgreSQL) |
-| Zod                            | Валідація вхідних даних         |
-| bcrypt                         | Хешування паролів               |
-| jsonwebtoken                   | JWT-автентифікація              |
-| @asteasolutions/zod-to-openapi | Генерація OpenAPI документації  |
-| swagger-ui-express             | Swagger UI                      |
-| dotenv                         | Змінні середовища               |
+## Getting started
 
-## Встановлення
+Requires Node.js 20.19+ (or 22.12+ / 24+) and Docker.
 
-1. Встановіть залежності:
+1. Install dependencies:
 
-```bash
-npm install
-```
+   ```bash
+   npm install
+   ```
 
-2. Створіть файл конфігурації:
+2. Create `.env` from the template and fill in the values:
 
-```bash
-cp .env.example .env
-```
+   ```bash
+   cp .env.example .env
+   ```
 
-3. Налаштуйте `.env`:
+   | Variable                                            | Description                                                                              |
+   | --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+   | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | database credentials for the PostgreSQL container                                        |
+   | `DATABASE_URL`                                      | connection string, e.g. `postgresql://USER:PASSWORD@localhost:5432/DB?schema=public`     |
+   | `JWT_SECRET`                                        | secret used to sign tokens, a long random string                                         |
+   | `PORT`                                              | server port, optional (defaults to `3000`)                                               |
 
-```env
-DATABASE_URL=postgresql://postgres:password@localhost:5432/announcements?schema=public
-JWT_SECRET=your-secret-key-at-least-256-bits-long
-```
+   You can generate a random secret with:
 
-4. Застосуйте міграцію:
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
 
-```bash
-npm run prisma:migrate
-```
+3. Start PostgreSQL:
 
-5. Запустіть проект:
+   ```bash
+   docker compose up -d
+   ```
 
-```bash
-npm run dev
-```
+4. Apply migrations and generate the Prisma Client (the `generated/` folder is not committed to git):
 
-## Маршрути
+   ```bash
+   npm run prisma:migrate
+   npm run prisma:generate
+   ```
+
+5. Start the server:
+
+   ```bash
+   npm run dev
+   ```
+
+   Documentation: http://localhost:3000/api-docs
+
+## Endpoints
 
 ### Auth
 
-| Метод | Шлях             | Опис                          | Auth |
-| ----- | ---------------- | ----------------------------- | ---- |
-| POST  | `/auth/register` | Реєстрація користувача        | Ні   |
-| POST  | `/auth/login`    | Вхід користувача              | Ні   |
-| POST  | `/auth/refresh`  | Оновлення токенів             | Ні   |
-| POST  | `/auth/logout`   | Вихід                         | Ні   |
-| GET   | `/auth/me`       | Профіль поточного користувача | Так  |
+| Method | Path             | Description                                   | Token |
+| ------ | ---------------- | --------------------------------------------- | ----- |
+| POST   | `/auth/register` | Register, returns the user and a token pair   | —     |
+| POST   | `/auth/login`    | Log in, returns the user and a new token pair | —     |
+| POST   | `/auth/refresh`  | Exchange a refresh token for a new token pair | —     |
+| POST   | `/auth/logout`   | Log out, deletes the refresh token            | ✓     |
+| GET    | `/auth/me`       | Current user's profile                        | ✓     |
 
-### Оголошення
+### Announcements
 
-| Метод  | Шлях                 | Опис                                      | Auth |
-| ------ | -------------------- | ----------------------------------------- | ---- |
-| GET    | `/announcements`     | Список з пагінацією, пошуком, сортуванням | Ні   |
-| GET    | `/announcements/:id` | Деталі оголошення                         | Ні   |
-| POST   | `/announcements`     | Створення оголошення                      | Так  |
-| PATCH  | `/announcements/:id` | Часткове оновлення (власне)               | Так  |
-| DELETE | `/announcements/:id` | Видалення (власне)                        | Так  |
+| Method | Path                 | Description                                  | Token |
+| ------ | -------------------- | -------------------------------------------- | ----- |
+| GET    | `/announcements`     | List with search, sorting and pagination     | —     |
+| GET    | `/announcements/:id` | Single announcement with author data         | —     |
+| POST   | `/announcements`     | Create; the author is taken from the token   | ✓     |
+| PATCH  | `/announcements/:id` | Partial update, author only                  | ✓     |
+| DELETE | `/announcements/:id` | Delete, author only                          | ✓     |
 
-## Параметри запитів
+## Authentication
 
-### GET /announcements
+Protected endpoints expect the access token in the header:
 
-| Параметр | Тип   | Опис                                            |
-| -------- | ----- | ----------------------------------------------- |
-| `search` | query | Пошук по назві (нечутливий до регістру)         |
-| `sort`   | query | `newest` (за замовчуванням) або `oldest`        |
-| `page`   | query | Номер сторінки (число > 0), 10 записів/сторінка |
+```http
+Authorization: Bearer <accessToken>
+```
+
+When the access token expires, send the refresh token to `POST /auth/refresh`:
+
+```json
+{ "refreshToken": "<refreshToken>" }
+```
+
+The response contains a new token pair, and the old refresh token stops working. `POST /auth/logout` deletes the refresh token from the database; an access token that was already issued stays valid until it expires (up to 15 minutes).
+
+## Example response
+
+`GET /announcements?search=bike&sort=newest&page=1`
+
+```json
+{
+  "data": [
+    {
+      "id": 6,
+      "title": "Mountain bike for sale",
+      "description": "Mountain bike, 21 speeds, good condition",
+      "price": 8000,
+      "category": "sale",
+      "createdAt": "2025-01-11T10:00:00.000Z",
+      "updatedAt": "2025-01-11T10:00:00.000Z",
+      "user": {
+        "id": 1,
+        "username": "ivan_petrenko",
+        "email": "ivan@example.com",
+        "name": "Ivan"
+      }
+    }
+  ],
+  "pagination": { "total": 1, "page": 1, "totalPages": 1, "perPage": 10 }
+}
+```
+
+## Errors
+
+Errors are returned as `{ "error": "..." }`. Validation errors also include `details`:
+
+```json
+{
+  "error": "Validation failed",
+  "details": { "title": ["Too small: expected string to have >=5 characters"] }
+}
+```
+
+| Code | When                                                                          |
+| ---- | ----------------------------------------------------------------------------- |
+| 400  | invalid body, path parameter or query; empty PATCH body; malformed JSON       |
+| 401  | missing, invalid or expired token; wrong username or password                 |
+| 403  | attempt to update or delete someone else's announcement                       |
+| 404  | announcement or route not found                                               |
+| 409  | `username` or `email` is already taken                                        |
+
+## Validation rules
 
 ### POST /auth/register
 
-| Поле       | Вимоги                                  |
-| ---------- | --------------------------------------- |
-| `username` | рядок, обов'язковий, 3–30 символів      |
-| `email`    | email, обов'язковий                     |
-| `password` | рядок, обов'язковий, мінімум 6 символів |
-| `name`     | рядок, обов'язковий, мінімум 2 символи  |
+| Field      | Rules                                  |
+| ---------- | -------------------------------------- |
+| `username` | string, required, 3–30 characters      |
+| `email`    | valid email, required                  |
+| `password` | string, required, at least 6 characters |
+| `name`     | string, required, at least 2 characters |
 
 ### POST /announcements
 
-| Поле          | Вимоги                                                 |
-| ------------- | ------------------------------------------------------ |
-| `title`       | рядок, обов'язковий, 5–50 символів                     |
-| `description` | рядок, обов'язковий, мінімум 10 символів               |
-| `price`       | число, обов'язкове, > 0                                |
-| `category`    | рядок, обов'язковий: `sale`, `service`, `job`, `other` |
+| Field         | Rules                                                          |
+| ------------- | -------------------------------------------------------------- |
+| `title`       | string, required, 5–50 characters (surrounding spaces trimmed) |
+| `description` | string, required, at least 10 characters                       |
+| `price`       | number, required, greater than 0                               |
+| `category`    | one of: `sale`, `service`, `job`, `other`                      |
 
-PATCH використовує ті ж правила валідації, але всі поля опціональні (хоча б одне має бути присутнє).
+`PATCH /announcements/:id` uses the same rules, but every field is optional; at least one field must be provided.
 
-## Структура проекту
+### GET /announcements
+
+| Parameter | Description                                          |
+| --------- | ---------------------------------------------------- |
+| `search`  | case-insensitive search by title                     |
+| `sort`    | `newest` (default) or `oldest`                       |
+| `page`    | page number, integer greater than 0 (defaults to 1)  |
+
+## Project structure
 
 ```
-boilerplate/
+bulletin_board/
 ├── prisma/
-│   ├── schema.prisma
-│   ├── client.ts
-│   └── migrations/
+│   ├── migrations/        # SQL migrations
+│   ├── schema.prisma      # User, RefreshToken, Announcement models
+│   └── client.ts          # Prisma Client with the pg adapter
 ├── src/
-│   ├── controllers/
-│   │   ├── auth.controller.ts
-│   │   └── announcements.controller.ts
-│   ├── middleware/
-│   │   ├── authenticate.ts
-│   │   └── validate.ts
-│   ├── routes/
-│   │   ├── auth.routes.ts
-│   │   └── announcements.routes.ts
-│   ├── validators/
-│   │   ├── auth.validator.ts
-│   │   └── announcements.validator.ts
-│   └── openapi.ts
-├── app.ts
-├── .env.example
-├── .env
-├── package.json
-├── tsconfig.json
+│   ├── controllers/       # request handlers
+│   ├── middleware/        # authenticate, validateBody / validateParams / validateQuery
+│   ├── routes/            # auth and announcements routers
+│   ├── validators/        # Zod schemas and OpenAPI registration
+│   └── openapi.ts         # registry, bearerAuth, document generation
+├── app.ts                 # Express app, Swagger UI, error handling
+├── docker-compose.yml     # PostgreSQL 16
 ├── prisma.config.ts
-└── README.md
+├── .env.example
+├── package.json
+└── tsconfig.json
 ```
 
-## Бойлерплейт
+## Scripts
 
-Мінімальний стартовий набір:
+| Command                   | Description                           |
+| ------------------------- | ------------------------------------- |
+| `npm run dev`             | start with auto-restart (`tsx --watch`) |
+| `npm start`               | start without auto-restart            |
+| `npm run prisma:migrate`  | create and apply migrations           |
+| `npm run prisma:generate` | generate the Prisma Client            |
+| `npx tsc --noEmit`        | type check                            |
 
-- `package.json` з усіма залежностями
-- `tsconfig.json` з налаштуваннями TypeScript
-- `src/openapi.ts` з ініціалізованим registry та `bearerAuth`
-- `prisma/client.ts` з ініціалізованим Prisma Client (PostgreSQL через `@prisma/adapter-pg`)
-- `prisma.config.ts` з конфігурацією Prisma
-- `.env.example` з шаблоном змінних середовища
+## API documentation
 
-## Доступні скрипти
+Swagger UI is available at http://localhost:3000/api-docs. To call protected endpoints, log in with `POST /auth/login`, click **Authorize** and paste the `accessToken` without the `Bearer` prefix.
 
-| Команда                   | Опис                                 |
-| ------------------------- | ------------------------------------ |
-| `npm run dev`             | Запуск з hot reload (`node --watch`) |
-| `npm start`               | Запуск у виробничому режимі          |
-| `npm run prisma:migrate`  | Створення та застосування міграцій   |
-| `npm run prisma:generate` | Генерація Prisma Client              |
-
-## Документація API
-
-Swagger UI доступний за адресою: http://localhost:3000/api-docs
-
-## Prisma schema
-
-Три моделі: `User`, `RefreshToken`, `Announcement`.
-
-- `User` — `username` (унікальний), хешований `password`, `email` (унікальний), `name`, `createdAt`
-- `RefreshToken` — `token` (унікальний), зв'язок з `User`
-- `Announcement` — `title`, `description`, `price`, `category`, зв'язок з `User`, `createdAt`, `updatedAt`
-
-## Ліцензія
+## License
 
 ISC
