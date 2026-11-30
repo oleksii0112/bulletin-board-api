@@ -1,4 +1,4 @@
-import { regex, z } from "zod";
+import { z } from "zod";
 import { registry } from "../openapi.ts";
 
 export const registerSchema = registry.register(
