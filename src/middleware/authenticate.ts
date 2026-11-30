@@ -16,7 +16,7 @@ if (!JWT_SECRET) {
   throw new Error("Missing JWT_SECRET in .env");
 }
 
-const authenticate = (req: Request, res: Response, next: NextFunction) => {
+const authenticate = (req: Request<{}>, res: Response, next: NextFunction) => {
   const [scheme, token] = req.headers.authorization?.split(" ") ?? [];
 
   if (scheme !== "Bearer" || !token) {
