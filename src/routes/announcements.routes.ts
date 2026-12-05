@@ -15,8 +15,10 @@ import {
   getAnnouncementById,
   createAnnouncement,
   updateAnnouncement,
-  deleteAnnouncement
+  deleteAnnouncement,
 } from "../controllers/announcements.controller.ts";
+
+import { uploadPhoto } from "../middleware/upload.ts";
 import authenticate from "../middleware/authenticate.ts";
 
 const announcementsRouter = Router();
@@ -34,6 +36,7 @@ announcementsRouter.get(
 announcementsRouter.post(
   "/",
   authenticate,
+  uploadPhoto,
   validateBody(createAnnouncementSchema),
   createAnnouncement,
 );
@@ -42,6 +45,8 @@ announcementsRouter.patch(
   "/:id",
   authenticate,
   validateParams(announcementByIdSchema),
+
+  uploadPhoto,
   validateBody(updateAnnouncementSchema),
   updateAnnouncement,
 );

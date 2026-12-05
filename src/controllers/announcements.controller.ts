@@ -8,13 +8,20 @@ import type {
 import prisma from "../../prisma/client.ts";
 import { Prisma } from "../../generated/prisma/client.ts";
 import createHttpError from "http-errors";
+import cloudinary from "../utils/cloudinary.ts";
+import { unlink } from "node:fs/promises";
 
 const PER_PAGE = 10;
-const authorSelect = {
+
+const publicAuthorSelect = {
   id: true,
   username: true,
-  email: true,
   name: true,
+};
+
+const authorSelect = {
+  ...publicAuthorSelect,
+  email: true,
 };
 
 export const getAnnouncements = async (
@@ -35,8 +42,8 @@ export const getAnnouncements = async (
       orderBy: { createdAt: sort === "oldest" ? "asc" : "desc" },
       skip,
       take,
-      omit: { userId: true },
-      include: { user: { select: authorSelect } },
+      omit: { userId: true, imagePublicId: true },
+      include: { user: { select: publicAuthorSelect } },
     }),
     prisma.announcement.count({ where }),
   ]);
@@ -59,8 +66,8 @@ export const getAnnouncementById = async (
   const { id } = req.params;
   const announcement = await prisma.announcement.findUnique({
     where: { id },
-    omit: { userId: true },
-    include: { user: { select: authorSelect } },
+    omit: { userId: true, imagePublicId: true },
+    include: { user: { select: publicAuthorSelect } },
   });
 
   if (!announcement) {
@@ -70,25 +77,55 @@ export const getAnnouncementById = async (
   res.status(200).json(announcement);
 };
 
+const uploadImage = async (req: Request<{}>) => {
+  const file = req.file;
+  const log = req.log;
+  if (!file) return {};
+  const { secure_url, public_id } = await cloudinary.uploader.upload(
+    file.path,
+    {
+      folder: "announcement-folder",
+    },
+  );
+  await unlink(file.path);
+  log.info({ imageUrl: secure_url }, "Photo uploaded to Cloudinary");
+  return { imageUrl: secure_url, imagePublicId: public_id };
+};
+
+const removeImage = async (req: Request<{}>, publicId: string | null) => {
+  if (!publicId) return;
+  try {
+    await cloudinary.uploader.destroy(publicId);
+    req.log.info({ publicId }, "Photo removed from Cloudinary");
+  } catch (err) {
+    req.log.warn({ err, publicId }, "Failed to remove photo from Cloudinary");
+  }
+};
+
 export const createAnnouncement = async (
   req: Request<{}, {}, CreateAnnouncement>,
   res: Response,
 ) => {
-  const userId = Number(req.user!.sub);
+  const image = await uploadImage(req);
 
+  const userId = Number(req.user!.sub);
   const announcement = await prisma.announcement.create({
-    data: { ...req.body, userId },
-    omit: { userId: true },
+    data: { ...req.body, ...image, userId },
+    omit: { userId: true, imagePublicId: true },
     include: { user: { select: authorSelect } },
   });
 
+  req.log.info(
+    { announcementId: announcement.id, userId },
+    "Announcement created",
+  );
   res.status(201).json(announcement);
 };
 
 const checkOwnership = async (id: number, userId: number) => {
   const existing = await prisma.announcement.findUnique({
     where: { id },
-    select: { userId: true },
+    select: { userId: true, imagePublicId: true },
   });
   if (!existing) {
     throw createHttpError(404, "Announcement not found");
@@ -96,6 +133,7 @@ const checkOwnership = async (id: number, userId: number) => {
   if (existing.userId !== userId) {
     throw createHttpError(403, "Access denied");
   }
+  return existing;
 };
 
 export const updateAnnouncement = async (
@@ -103,14 +141,21 @@ export const updateAnnouncement = async (
   res: Response,
 ) => {
   const { id } = req.params;
-  await checkOwnership(id, Number(req.user!.sub));
+  if (Object.keys(req.body).length === 0 && !req.file) {
+    throw createHttpError(400, "At least one field or photo must be provided");
+  }
+  const existing = await checkOwnership(id, Number(req.user!.sub));
 
+  const image = await uploadImage(req);
   const announcement = await prisma.announcement.update({
     where: { id },
-    data: { ...req.body },
-    omit: { userId: true },
+    data: { ...req.body, ...image },
+    omit: { userId: true, imagePublicId: true },
     include: { user: { select: authorSelect } },
   });
+  if (image.imagePublicId) {
+    await removeImage(req, existing.imagePublicId);
+  }
 
   res.status(200).json(announcement);
 };
@@ -120,10 +165,11 @@ export const deleteAnnouncement = async (
   res: Response,
 ) => {
   const { id } = req.params;
-  await checkOwnership(id, Number(req.user!.sub));
+  const existing = await checkOwnership(id, Number(req.user!.sub));
 
   await prisma.announcement.delete({
     where: { id },
   });
+  await removeImage(req, existing.imagePublicId);
   res.status(204).end();
 };

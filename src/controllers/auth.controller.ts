@@ -6,28 +6,29 @@ import type {
 } from "../validators/auth.validator.ts";
 import prisma from "../../prisma/client.ts";
 import createHttpError from "http-errors";
-import bcrypt from "bcrypt";
+
 import jwt from "jsonwebtoken";
-import { randomUUID } from "node:crypto";
+import { hashPassword, comparePassword } from "../utils/password.ts";
+import {
+  createAccessToken,
+  createRefreshToken,
+  hashToken,
+} from "../utils/tokens.ts";
 
 const { JWT_SECRET } = process.env;
 if (!JWT_SECRET) {
   throw new Error("Missing JWT_SECRET");
 }
 
-const createTokens = async (userId: number) => {
-  const sub = String(userId);
-  const accessToken = jwt.sign({ sub, type: "access" }, JWT_SECRET, {
-    expiresIn: `15m`,
-  });
-  const refreshToken = jwt.sign({ sub, type: "refresh" }, JWT_SECRET, {
-    expiresIn: `7d`,
-    jwtid: randomUUID(),
-  });
+export const createTokens = async (userId: number) => {
+  const accessToken = createAccessToken(userId);
+  const refreshToken = createRefreshToken(userId);
 
   await prisma.$transaction([
     prisma.refreshToken.deleteMany({ where: { userId } }),
-    prisma.refreshToken.create({ data: { token: refreshToken, userId } }),
+    prisma.refreshToken.create({
+      data: { token: hashToken(refreshToken), userId },
+    }),
   ]);
   return { accessToken, refreshToken };
 };
@@ -52,7 +53,7 @@ export const register = async (
     throw createHttpError(409, "Username or email already taken");
   }
 
-  const hashedPassword = await bcrypt.hash(password, 10);
+  const hashedPassword = await hashPassword(password);
   const user = await prisma.user.create({
     data: { username, email, password: hashedPassword, name },
     select: { id: true, username: true, email: true, name: true },
@@ -60,6 +61,7 @@ export const register = async (
 
   const tokens = await createTokens(user.id);
 
+  req.log.info({ userId: user.id }, "User registered");
   res.status(201).json({ user, ...tokens });
 };
 
@@ -71,13 +73,14 @@ export const login = async (req: Request<{}, {}, LoginBody>, res: Response) => {
   if (!user) {
     throw createHttpError(401, "Invalid credentials");
   }
-  const isValidPassword = await bcrypt.compare(password, user.password);
+  const isValidPassword = await comparePassword(password, user.password);
   if (!isValidPassword) {
     throw createHttpError(401, "Invalid credentials");
   }
 
   const tokens = await createTokens(user.id);
 
+  req.log.info({ userId: user.id }, "User logged in");
   res.status(200).json({
     user: {
       id: user.id,
@@ -104,7 +107,7 @@ export const refresh = async (
   }
   const storedToken = await prisma.refreshToken.findUnique({
     where: {
-      token: oldRefreshToken,
+      token: hashToken(oldRefreshToken),
     },
   });
   if (!storedToken) {
@@ -121,6 +124,7 @@ export const logout = async (req: Request, res: Response) => {
     where: { userId },
   });
 
+  req.log.info({ userId }, "User logged out");
   res.status(204).end();
 };
 

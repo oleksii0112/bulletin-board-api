@@ -25,6 +25,7 @@ export function generateOpenApiDocument() {
       version: "1.0.0",
       description: "REST API for Bulletin board",
     },
-    servers: [{ url: "http://localhost:3000" }],
+    servers: [{ url: "/" }],
   });
 }
+  

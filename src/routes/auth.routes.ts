@@ -13,9 +13,11 @@ import {
   getMe
 } from "../controllers/auth.controller.ts";
 import authenticate from "../middleware/authenticate.ts";
+import { limiter } from "../middleware/rateLimiter.ts";
 
 const authRouter = Router();
 
+authRouter.use(limiter);
 authRouter.post("/register", validateBody(registerSchema), register);
 authRouter.post("/login", validateBody(loginSchema), login);
 authRouter.post("/refresh", validateBody(refreshSchema), refresh);

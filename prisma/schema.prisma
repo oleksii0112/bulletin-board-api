@@ -47,6 +47,8 @@ model Announcement {
   category    Category
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  imageUrl    String? 
+  imagePublicId String?
 
   userId Int
   user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
